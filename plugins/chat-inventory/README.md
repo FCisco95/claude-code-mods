@@ -35,7 +35,7 @@ The panel opens by itself when a session starts. Close it whenever you like; `/i
 ## Install
 
 ```
-/plugin install chat-inventory --marketplace FCisco95/claude-code-mods
+/plugin install chat-inventory --marketplace jenazu/claude-code-mods
 ```
 
 Or copy `plugins/chat-inventory` to `~/.claude/skills/chat-inventory` (see the [repo README](../../README.md)).

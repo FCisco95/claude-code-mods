@@ -22,7 +22,7 @@ When you submit a prompt over 120 words from the prompt box, the mod holds it ba
 ## Install
 
 ```
-/plugin install brain-dump --marketplace FCisco95/claude-code-mods
+/plugin install brain-dump --marketplace jenazu/claude-code-mods
 ```
 
 Or copy `plugins/brain-dump` to `~/.claude/skills/brain-dump` (see the [repo README](../../README.md)).

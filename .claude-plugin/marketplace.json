@@ -15,12 +15,12 @@
     {
       "name": "cache-clock",
       "source": "./plugins/cache-clock",
-      "description": "Countdown to a cold prompt cache, with an optional keep-warm ping."
+      "description": "Countdown to a cold prompt cache, with an optional keep-warm ping that asks how long (40 min by default)."
     },
     {
       "name": "chat-handoff",
       "source": "./plugins/chat-handoff",
-      "description": "Writes a detailed handoff prompt for a fresh chat and starts it when you click."
+      "description": "Writes a detailed handoff prompt, with secrets taken out, to paste into a new session. Only writes when you ask."
     },
     {
       "name": "chat-inventory",
@@ -30,7 +30,7 @@
     {
       "name": "helper-desk",
       "source": "./plugins/helper-desk",
-      "description": "Live task bar and one card per subagent. No model calls."
+      "description": "One live card per subagent (the desktop app already shows the tasks). No model calls."
     },
     {
       "name": "reflect",

@@ -2,6 +2,12 @@
 
 See what changed. Follow the work. Keep long sessions readable.
 
+> **About this fork.** A fork of [FCisco95/claude-code-mods](https://github.com/FCisco95/claude-code-mods) with four mods changed (version 0.2.0):
+> - **replay-theater**: an Edit's diff shows the real line numbers in the file.
+> - **helper-desk**: only the subagent cards; the task bar is gone, since the Claude desktop app already lists tasks.
+> - **chat-handoff**: writes only when you ask, takes secret values out (names them under "Secrets needed" instead), and has no `Start fresh chat`: copy it and paste it into a new session.
+> - **cache-clock**: keep warm asks how long (40 minutes by default), and the countdown redraws far less often.
+
 Nine focused mods for developers who lose track of edits, subagents and context in long Claude Code sessions. Review changes, follow task progress and choose what stays on screen.
 
 [![Install a mod](assets/portfolio/install.svg)](#try-a-mod)
@@ -118,7 +124,7 @@ Start with **Replay Theater**, which adds no model calls. Review its [source](pl
 Inside Claude Code:
 
 ```text
-/plugin install replay-theater --marketplace FCisco95/claude-code-mods
+/plugin install replay-theater --marketplace jenazu/claude-code-mods
 ```
 
 Start a new session after installation. Once Claude makes an Edit/Write change, `/replay` should show that change. Generating the edit still uses Claude normally; opening Replay adds no model request. Installation and this live flow were **not run** during the documentation audit.

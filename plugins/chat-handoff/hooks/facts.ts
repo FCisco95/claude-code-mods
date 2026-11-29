@@ -179,8 +179,6 @@ export const renderFacts = (f: Facts): string => {
     '## Appendix E: links and searches',
     bullets(f.links, '- no links'),
     ...(f.searches.length ? ['', 'Web searches:', bullets(f.searches, '')] : []),
-    '',
-    '## Appendix F: recent shell commands (most recent first)',
-    bullets(f.bash.map(c => `\`${c}\``), '- none recorded'),
+    // Shell commands are left out on purpose: they are where tokens and passwords get typed most often.
   ].join('\n')
 }

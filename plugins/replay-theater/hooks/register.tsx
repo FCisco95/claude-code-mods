@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { Step } from '../types'
-import { diffText, toUnified } from './diff'
+import { diffText, lineOffsetOf, shiftChange, toUnified } from './diff'
 import type { Change } from './diff'
 
 const PANE = 'replay-theater'
@@ -88,10 +88,13 @@ export const register: Register = on => {
   })
 
   on('tool.call', { tool: 'Edit' }, async ($, e, next) => {
+    // Read before the edit: the old text says on which line of the file the change starts.
+    const before = await readBefore($, e.file_path)
     const ran = await next(e)
 
     if (ran.deny === undefined && ran.isError !== true) {
-      await record($, e.tool_use_id, 'edit', e.file_path, diffText(e.old_string, e.new_string), e.replace_all === true)
+      const offset = before === null ? 0 : lineOffsetOf(before, e.old_string)
+      await record($, e.tool_use_id, 'edit', e.file_path, shiftChange(diffText(e.old_string, e.new_string), offset), e.replace_all === true)
     }
 
     return ran

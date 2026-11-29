@@ -14,7 +14,6 @@ declare module 'claude-code' {
       atTurns: number
       error: string
       isHidden: boolean
-      isLaunching: boolean
     }
   }
 }

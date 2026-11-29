@@ -4,9 +4,17 @@ import type { EngineInterface, Register } from 'claude-code'
 const GREEN = 'success'
 const AMBER = 'warning'
 const RED = 'error'
-// Keep warm never runs longer than this.
-const MAX_KEEP_MS = 2 * 60 * 60 * 1000
+const MINUTE = 60_000
+// How long keep warm runs when the person takes the default. With a 5-minute cache, 40 minutes of pings
+// cost about as much as one cold re-cache, so it is roughly where keeping warm stops paying.
+const DEFAULT_KEEP_MS = 40 * MINUTE
+// Keep warm never runs longer than this, whatever is typed.
+const MAX_KEEP_MS = 2 * 60 * MINUTE
+const KEEP_CHOICES = ['40 min (default)', '15 min', '60 min', 'Cancel']
 const TICK_MS = 1000
+// The countdown redraws every second only near the end; before that, every 15 seconds is enough.
+const CLOSE_MS = 2 * MINUTE
+const CALM_REDRAW_MS = 15_000
 const PING = 'Cache keep-alive. Reply with the single word: ok'
 
 const ttlMs = atom({ plugin: 'cache-clock', key: 'ttlMs' } as const, 0)
@@ -15,6 +23,7 @@ const lastRequestAt = atom({ plugin: 'cache-clock', key: 'lastRequestAt' } as co
 const isTurnRunning = atom({ plugin: 'cache-clock', key: 'isTurnRunning' } as const, false)
 const contextTokens = atom({ plugin: 'cache-clock', key: 'contextTokens' } as const, 0)
 const keepWarmSince = atom({ plugin: 'cache-clock', key: 'keepWarmSince' } as const, 0)
+const keepWarmMs = atom({ plugin: 'cache-clock', key: 'keepWarmMs' } as const, DEFAULT_KEEP_MS)
 const pingCount = atom({ plugin: 'cache-clock', key: 'pingCount' } as const, 0)
 const lastPing = atom({ plugin: 'cache-clock', key: 'lastPing' } as const, '')
 const isHidden = atom({ plugin: 'cache-clock', key: 'isHidden' } as const, false)
@@ -26,6 +35,19 @@ const formatClock = (ms: number) => {
   const s = String(total % 60).padStart(2, '0')
 
   return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`
+}
+
+// Far from the end the band redraws only every 15 seconds, so it shows whole minutes there, not stale seconds.
+const formatLeft = (ms: number) => (ms > CLOSE_MS ? `~${Math.ceil(ms / MINUTE)} min` : formatClock(ms))
+
+// The minutes in an answer such as '40 min (default)', '25' or '1h'; undefined for anything else.
+export const minutesOf = (answer: string): number | undefined => {
+  const text = answer.trim().toLowerCase()
+  const hours = /^(\d+(?:[.,]\d+)?)\s*h/.exec(text)
+  const minutes = /^(\d+)/.exec(text)
+  const value = hours ? Number(hours[1]!.replace(',', '.')) * 60 : minutes ? Number(minutes[1]) : NaN
+
+  return Number.isFinite(value) && value > 0 ? Math.min(Math.round(value), MAX_KEEP_MS / MINUTE) : undefined
 }
 
 const formatTokens = (n: number) =>
@@ -79,6 +101,8 @@ let isPinging = false
 // When to next read the cache lifetime from the transcript (0 = not pending), and how often it came back empty.
 let detectAt = 0
 let detectTries = 0
+// When the timer last asked for a redraw.
+let drawnAt = 0
 
 const stopKeepWarm = async ($: EngineInterface, why: string) => {
   if ((await read($, keepWarmSince)) === 0) {
@@ -89,24 +113,56 @@ const stopKeepWarm = async ($: EngineInterface, why: string) => {
   $.ui.toast(`Keep warm stopped: ${why}.`)
 }
 
-const startKeepWarm = async ($: EngineInterface): Promise<string> => {
+// Switches keep warm on for `minutes`, or asks how long when none was typed. Keep warm spends usage, so it
+// never starts without the person choosing a length (or taking the 40-minute default in the question).
+const startKeepWarm = async ($: EngineInterface, minutes?: number): Promise<string> => {
   const ttl = await read($, ttlMs)
   const last = await read($, lastRequestAt)
-  const now = await $.clock.now()
 
   if (ttl === 0 || last === 0) {
     return 'Cache lifetime not known yet. Send a message first; the next reply shows it.'
   }
 
-  if (now >= last + ttl) {
+  if ((await $.clock.now()) >= last + ttl) {
     return 'The cache is already cold, so a ping would only pay for a cold restart. Send your next message instead.'
   }
 
+  let chosen = minutes
+
+  if (chosen === undefined) {
+    try {
+      const answer = await $.ui.ask(
+        `Keep this chat's cache warm? Each ping re-reads the whole chat from cache (about a tenth of its normal price). For how long?`,
+        { options: KEEP_CHOICES, header: 'Keep warm' },
+      )
+
+      if (answer === 'Cancel') {
+        return 'Keep warm stays off.'
+      }
+
+      chosen = minutesOf(answer) ?? DEFAULT_KEEP_MS / MINUTE
+    } catch {
+      return 'Keep warm stays off.'
+    }
+  }
+
+  const now = await $.clock.now()
+
+  if (now >= last + ttl) {
+    return 'The cache went cold while you chose. Send your next message instead.'
+  }
+
+  const length = chosen * MINUTE
+  const isLongCache = ttl >= length
+
+  await update($, keepWarmMs, () => length)
   await update($, keepWarmSince, () => now)
   await update($, pingCount, () => 0)
   await update($, lastPing, () => '')
 
-  return `Keep warm on: a hidden ping goes out about ${formatClock(marginOf(ttl))} before the cache runs out. It stops when you send a message or after 2 hours.`
+  return isLongCache
+    ? `Keep warm on for ${chosen} min. This cache lasts ${formatClock(ttl)}, longer than that, so it will most likely not need a single ping.`
+    : `Keep warm on for ${chosen} min: a hidden ping goes out about ${formatClock(marginOf(ttl))} before the cache runs out. It stops when you send a message or when the time is up.`
 }
 
 const ping = async ($: EngineInterface) => {
@@ -150,7 +206,7 @@ export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await $.command.register({
       name: 'keep',
-      description: 'keep warm: ping the chat just before its cache expires. keep off: stop',
+      description: 'keep warm [minutes]: ping the chat just before its cache expires (asks how long, 40 min default). keep off: stop',
     })
     await $.command.register({
       name: 'keep-warm',
@@ -169,9 +225,16 @@ export const register: Register = on => {
           return
         }
 
-        $.ui.invalidate('ui.render')
-
         const at = await $.clock.now()
+        const left = last + (await read($, ttlMs)) - at
+        // Every second near the end (and once just after it), every 15 seconds before that, never once it is cold.
+        const isClose = left <= CLOSE_MS && left > -2 * TICK_MS
+        const isDue = at - drawnAt >= (isClose ? TICK_MS : CALM_REDRAW_MS)
+
+        if (left > -2 * TICK_MS && isDue) {
+          drawnAt = at
+          $.ui.invalidate('ui.render')
+        }
 
         if (detectAt > 0 && at >= detectAt) {
           detectAt = 0
@@ -195,8 +258,10 @@ export const register: Register = on => {
 
         const now = await $.clock.now()
 
-        if (now - since >= MAX_KEEP_MS) {
-          await stopKeepWarm($, '2 hours passed')
+        const length = await read($, keepWarmMs)
+
+        if (now - since >= length) {
+          await stopKeepWarm($, `the ${Math.round(length / MINUTE)} minutes you chose are up`)
 
           return
         }
@@ -218,8 +283,16 @@ export const register: Register = on => {
   on('command.run', { command: 'keep' }, async ($, e) => {
     const arg = e.args.trim().toLowerCase()
 
-    if (arg === 'warm') {
-      return { text: await startKeepWarm($) }
+    // `/keep warm` asks how long; `/keep warm 25` (minutes) or `/keep warm 1h` does not.
+    if (arg === 'warm' || arg.startsWith('warm ')) {
+      const typed = arg.slice('warm'.length).trim()
+      const minutes = typed ? minutesOf(typed) : undefined
+
+      if (typed && minutes === undefined) {
+        return { text: 'Say how long in minutes, for example /keep warm 40, or /keep warm 1h.' }
+      }
+
+      return { text: await startKeepWarm($, minutes) }
     }
 
     if (arg === 'off' || arg === 'stop') {
@@ -228,7 +301,7 @@ export const register: Register = on => {
       return { text: 'Keep warm is off.' }
     }
 
-    return { text: 'Use /keep warm to keep the cache warm, or /keep off to stop.' }
+    return { text: 'Use /keep warm (asks how long, 40 min by default), /keep warm 25 for 25 minutes, or /keep off to stop.' }
   })
 
   on('command.run', { command: 'keep-warm' }, async $ => {
@@ -288,7 +361,8 @@ export const register: Register = on => {
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const below = await next(e)
-    const hiddenBy = (await $.state.get({ plugin: 'switchboard', key: 'hidden' } as const)).value ?? []
+    // Switchboard is optional and its state is not in this mod's contract, so the value is typed here by hand.
+    const hiddenBy = ((await $.state.get({ plugin: 'switchboard', key: 'hidden' } as never)).value as string[] | undefined) ?? []
 
     if (hiddenBy.includes($.plugin.name)) {
       return below
@@ -313,7 +387,7 @@ export const register: Register = on => {
       <Button
         key="keep"
         label={since > 0 ? 'Stop' : 'Keep warm'}
-        variant={since > 0 ? 'secondary' : 'primary'}
+        variant="secondary"
         onPress={async () => {
           if (since > 0) {
             await stopKeepWarm($, 'you switched it off')
@@ -360,14 +434,14 @@ export const register: Register = on => {
     return stack(Box, below, (
       <Box flexDirection="column" paddingX={1}>
         <Box gap={1}>
-          <Text color={color} weight="bold">{`⏱ Cache warm ${formatClock(remaining)}`}</Text>
+          <Text color={color} weight="bold">{`⏱ Cache warm ${formatLeft(remaining)}`}</Text>
           <Text dimColor>{`(${label} lifetime)`}</Text>
           {toggle}
           {hide}
         </Box>
         {since > 0 && (
           <Text color={GREEN} wrap="truncate-end">
-            {`Keep warm on · stops in ${formatClock(MAX_KEEP_MS - (now - since))} · ${pings} pings${ping_ ? ` · last ${ping_}` : ''}`}
+            {`Keep warm on · stops in ${formatLeft((await read($, keepWarmMs)) - (now - since))} · ${pings} pings${ping_ ? ` · last ${ping_}` : ''}`}
           </Text>
         )}
       </Box>

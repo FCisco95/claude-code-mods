@@ -12,6 +12,8 @@ declare module 'claude-code' {
       contextTokens: number
       // When keep warm was switched on, in ms; 0 when off.
       keepWarmSince: number
+      // How long keep warm runs once on, in ms: the person picks it when they switch it on (40 minutes by default).
+      keepWarmMs: number
       pingCount: number
       lastPing: string
       isHidden: boolean

@@ -49,7 +49,7 @@ Every destination is one entry in `hooks/destinations.ts`, and the buttons are b
 ## Install
 
 ```
-/plugin install reflect --marketplace FCisco95/claude-code-mods
+/plugin install reflect --marketplace jenazu/claude-code-mods
 ```
 
 Or copy this folder to `~/.claude/skills/reflect`.

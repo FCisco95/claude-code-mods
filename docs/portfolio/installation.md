@@ -13,13 +13,13 @@ Choose one installation route per mod to avoid duplicate copies. Review the sour
 Inside Claude Code, the repository documents:
 
 ```text
-/plugin install replay-theater --marketplace FCisco95/claude-code-mods
+/plugin install replay-theater --marketplace jenazu/claude-code-mods
 ```
 
 The current local CLI help also accepts the shell equivalent:
 
 ```sh
-claude plugin install replay-theater --marketplace FCisco95/claude-code-mods --scope user
+claude plugin install replay-theater --marketplace jenazu/claude-code-mods --scope user
 ```
 
 Replace `replay-theater` with a catalog name. Review the installation scope in the host UI; `user` loads across projects. Start a new session and check the Installed view in `/plugin`. Installation success and live rendering remain unverified here.

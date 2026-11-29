@@ -143,3 +143,26 @@ export const toUnified = (lines: Line[]): string => {
     })
     .join('\n')
 }
+
+// Where `snippet` starts in `text`, as a count of the lines before it; 0 when it is not found.
+export const lineOffsetOf = (text: string, snippet: string): number => {
+  const at = snippet === '' ? -1 : text.indexOf(snippet)
+
+  if (at <= 0) {
+    return 0
+  }
+
+  let lines = 0
+
+  for (let k = text.indexOf('\n'); k !== -1 && k < at; k = text.indexOf('\n', k + 1)) {
+    lines++
+  }
+
+  return lines
+}
+
+// The same change, numbered from `by` lines further down: an Edit's snippet sits somewhere inside its file.
+export const shiftChange = (change: Change, by: number): Change =>
+  by <= 0
+    ? change
+    : { ...change, lines: change.lines.map(l => ({ ...l, o: l.o === undefined ? undefined : l.o + by, w: l.w === undefined ? undefined : l.w + by })) }

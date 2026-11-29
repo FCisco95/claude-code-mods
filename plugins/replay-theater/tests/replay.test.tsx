@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { diffText, toUnified } from '../hooks/diff'
+import { diffText, lineOffsetOf, shiftChange, toUnified } from '../hooks/diff'
 
 const PANE = {
   plugin: 'replay-theater',
@@ -95,4 +95,14 @@ test('/replay steps through the edits of a turn, one at a time', async ($, on) =
   await ui.press({ key: 'prev' })
   expect((await ui.find({ type: 'Text', text: /step 2 of 3/ }))?.text).toBe('step 2 of 3')
   await ui.unmount()
+})
+
+test('an Edit is numbered by where its old text sits in the file', async () => {
+  const file = 'one\ntwo\nthree\nfour\nfive'
+  const offset = lineOffsetOf(file, 'four')
+
+  expect(offset).toBe(3)
+  expect(toUnified(shiftChange(diffText('four', 'FOUR'), offset).lines)).toBe('@@ -4,1 +4,1 @@\n-four\n+FOUR')
+  expect(lineOffsetOf(file, 'missing')).toBe(0)
+  expect(lineOffsetOf(file, 'one')).toBe(0)
 })

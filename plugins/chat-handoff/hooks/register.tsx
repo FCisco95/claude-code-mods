@@ -3,6 +3,7 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import type { Reason } from '../types'
 import { extractFacts, renderFacts } from './facts'
+import { redactSecrets } from './redact'
 
 // Hand off once the chat holds this many tokens. Measured as Cache Clock measures it: the prompt tokens
 // the next request re-sends (input + cache read + cache write + output of the last main-thread reply).
@@ -26,7 +27,6 @@ const words = atom({ plugin: 'chat-handoff', key: 'words' } as const, 0)
 const atTurns = atom({ plugin: 'chat-handoff', key: 'atTurns' } as const, 0)
 const error = atom({ plugin: 'chat-handoff', key: 'error' } as const, '')
 const isHidden = atom({ plugin: 'chat-handoff', key: 'isHidden' } as const, false)
-const isLaunching = atom({ plugin: 'chat-handoff', key: 'isLaunching' } as const, false)
 
 const WHY: Record<string, string> = {
   tokens: 'the chat passed 250k tokens',
@@ -62,7 +62,11 @@ A numbered, ordered list. Step 1 must be concrete enough to start immediately. N
 ## Open questions and blockers
 What is unclear, and what needs the user's decision or action.
 
+## Secrets needed
+Every token, password, API key or other credential the work needs, by NAME only (for example GITHUB_TOKEN, the database password), with what it is for and where the work expects it (an environment variable, a .env file, a config key). Write "none" if there are none.
+
 Rules:
+- NEVER write the value of a token, password, API key, cookie, private key or any other credential, not even partly or masked. Name it and say what it is for.
 - Be specific and complete. Never compress a detail into a vague phrase. Keep exact names, paths, numbers, error text and quoted wording.
 - Do not invent anything. If something is uncertain, say it is uncertain.
 - Mention files, skills, tools and links inline where they matter to the story. Do NOT write full lists of them: appendices listing every file, skill, tool, link and shell command are added automatically after your text.
@@ -120,7 +124,8 @@ const renderTranscript = async ($: EngineInterface) => {
 
     return `${m.role.toUpperCase()}: ${m.text}${uses.length ? `\n${uses.join('\n')}` : ''}`
   })
-  const all = lines.join('\n\n')
+  // The fallback hands the transcript to a separate call: take the secrets out before it leaves.
+  const all = redactSecrets(lines.join('\n\n'))
 
   if (all.length <= FALLBACK_CHARS) {
     return all
@@ -203,6 +208,7 @@ const generate = async ($: EngineInterface, why: Reason) => {
       '2. Do not redo what is under "Done". Honor every rule under "Decisions and rules".',
       '3. Start at "Next steps", step 1. Ask the user only about what "Open questions and blockers" lists.',
       '4. Paths are as they were on the original machine; a teammate may need to adapt them.',
+      '5. Secret values were taken out of this handoff on purpose. Before a step that needs one listed under "Secrets needed", ask the user whether it is already set; if not, ask them to set it themselves as an environment variable or in a .env file that git ignores. Never ask them to paste a token or password into the chat.',
       '',
     ].join('\n')
     const tree = [
@@ -211,7 +217,8 @@ const generate = async ($: EngineInterface, why: Reason) => {
       `- uncommitted changes:\n${dirty ? dirty.split('\n').slice(0, 40).map(l => `  ${l}`).join('\n') : '  none'}`,
       `- recent commits:\n${log ? log.split('\n').map(l => `  ${l}`).join('\n') : '  none'}`,
     ].join('\n')
-    const text = `${header}\n${body}\n\n${tree}\n\n${renderFacts(facts)}\n`
+    // The last of three layers against leaked secrets: whatever the model or the transcript let through.
+    const text = redactSecrets(`${header}\n${body}\n\n${tree}\n\n${renderFacts(facts)}\n`)
 
     let path = ''
 
@@ -231,7 +238,7 @@ const generate = async ($: EngineInterface, why: Reason) => {
     await update($, savedPath, () => path)
     await update($, atTurns, () => facts.userTurns)
     await update($, status, () => 'ready')
-    $.ui.toast('Handoff ready. Press "Start fresh chat" when you want to move over.')
+    $.ui.toast('Handoff ready. Press "Copy", open a new session yourself and paste it there.')
   } catch (e) {
     await update($, error, () => (e instanceof Error ? e.message : String(e)))
     await update($, status, () => 'failed')
@@ -241,42 +248,8 @@ const generate = async ($: EngineInterface, why: Reason) => {
   }
 }
 
-// Ends this chat with /clear (the old one stays in /resume) and sends the handoff as the first message of the new one.
-// Only ever called from the user's click or typed command.
-const startFresh = async ($: EngineInterface, surface?: string): Promise<string> => {
-  const text = await read($, draft)
-
-  if (!text) {
-    return 'No handoff written yet. Type /handover first.'
-  }
-
-  if (await read($, isLaunching)) {
-    return 'Already moving to a fresh chat.'
-  }
-
-  await update($, isLaunching, () => true)
-
-  try {
-    await $.command.run({ command: 'clear' })
-  } catch (e) {
-    await update($, isLaunching, () => false)
-    await $.ui.copy({ text, surface: surface as never })
-
-    return `Could not open a fresh chat from here (${String(e)}). The handoff prompt is on your clipboard: run /clear, then paste it.`
-  }
-
-  try {
-    await $.prompt.submit({ text, asUser: true })
-
-    return 'Fresh chat started with the handoff prompt.'
-  } catch (e) {
-    const box = await $.prompt.fill({ text })
-
-    return box.isFilled
-      ? `Fresh chat opened. The handoff prompt is in the prompt box: press Enter to send it (${String(e)}).`
-      : `Fresh chat opened, but the prompt could not be sent (${String(e)}). It is saved in ${(await read($, savedPath)) || 'the handoff band'}.`
-  }
-}
+// This copy never closes or clears the chat: there is no "Start fresh chat". The person copies the handoff
+// and opens a new session themselves, so nothing in this chat can be lost by a click.
 
 const check = async ($: EngineInterface) => {
   if (isWorking || isTurnRunning || (await read($, status)) === 'working') {
@@ -296,9 +269,12 @@ const check = async ($: EngineInterface) => {
 
   const cache = await readCache($)
 
+  // A long chat only offers the handoff: writing it is a model call over the whole chat, so it waits for the click.
   if (!isTokenOffered && cache.tokens >= TOKEN_LIMIT) {
     isTokenOffered = true
-    await generate($, 'tokens')
+    await update($, reason, () => 'tokens')
+    await update($, isHidden, () => false)
+    await update($, status, () => 'offer')
 
     return
   }
@@ -319,7 +295,7 @@ const runCommand = async ($: EngineInterface, args: string): Promise<{ text: str
   const arg = args.trim().toLowerCase()
 
   if (arg === 'start') {
-    return { text: await startFresh($) }
+    return { text: 'This copy does not start a fresh chat for you. Use /handover copy, open a new session, and paste it there.' }
   }
 
   if (arg === 'copy' || arg === 'show') {
@@ -364,7 +340,7 @@ const stack = (Box: any, below: unknown, mine: any) =>
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
-    const description = 'Write a detailed handoff prompt, then start a fresh chat from it. Args: start, copy, show'
+    const description = 'Write a detailed handoff prompt to paste into a new session. Args: copy, show'
 
     // The installed handoff:handoff skill may own /handoff: then the same command answers as /handover.
     try {
@@ -396,8 +372,8 @@ export const register: Register = on => {
     if (e.agentId === undefined) {
       isTurnRunning = true
 
-      // The cache is warm again: the cold offer no longer applies.
-      if ((await read($, status)) === 'offer') {
+      // The cache is warm again: the cold offer no longer applies. A long-chat offer stays until answered.
+      if ((await read($, status)) === 'offer' && (await read($, reason)) === 'cold') {
         await update($, status, () => 'idle')
       }
     }
@@ -422,7 +398,6 @@ export const register: Register = on => {
       await update($, status, () => 'idle')
       await update($, draft, () => '')
       await update($, savedPath, () => '')
-      await update($, isLaunching, () => false)
     }
 
     return next(e)
@@ -430,7 +405,8 @@ export const register: Register = on => {
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const below = await next(e)
-    const hiddenBy = (await $.state.get({ plugin: 'switchboard', key: 'hidden' } as const)).value ?? []
+    // Switchboard is optional and its state is not in this mod's contract, so the value is typed here by hand.
+    const hiddenBy = ((await $.state.get({ plugin: 'switchboard', key: 'hidden' } as never)).value as string[] | undefined) ?? []
 
     if (hiddenBy.includes($.plugin.name)) {
       return below
@@ -450,7 +426,11 @@ export const register: Register = on => {
       return stack(Box, below, (
         <Box paddingX={1} gap={1}>
           <Text color={AMBER} weight="bold">⇄ Handoff</Text>
-          <Text dimColor>{`${why}: writing a handoff now costs one full re-cache.`}</Text>
+          <Text dimColor>
+            {(await read($, reason)) === 'cold'
+              ? `${why}: writing a handoff now costs one full re-cache.`
+              : `${why}: writing a handoff uses one model call over the whole chat.`}
+          </Text>
           <Button key="write" label="Write handoff" variant="primary" onPress={() => void generate($, 'cold')} />
           {hide}
         </Box>
@@ -479,24 +459,16 @@ export const register: Register = on => {
 
     const path = await read($, savedPath)
     const isStale = (await $.session.turns()) > (await read($, atTurns))
-    const launching = await read($, isLaunching)
 
     return stack(Box, below, (
       <Box flexDirection="column" paddingX={1}>
         <Box gap={1}>
           <Text color={GREEN} weight="bold">⇄ Handoff ready</Text>
-          <Text dimColor>{`${why} · ${await read($, words)} words`}</Text>
-          <Button
-            key="start"
-            label={launching ? 'Starting...' : 'Start fresh chat'}
-            variant="primary"
-            onPress={async () => {
-              $.ui.toast(await startFresh($, e.surface))
-            }}
-          />
+          <Text dimColor>{`${why} · ${await read($, words)} words · copy it, then paste it into a new session`}</Text>
           <Button
             key="copy"
             label="Copy"
+            variant="primary"
             onPress={async press => {
               const copied = await $.ui.copy({ text: await read($, draft), surface: press.surface })
               $.ui.toast(copied.isCopied ? 'Handoff prompt copied.' : `Could not copy (${copied.reason}). Use /handover show.`)
