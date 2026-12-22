@@ -1,0 +1,40 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(./.env)",
+      "Read(./**/.env)",
+      "Read(./.env.local)",
+      "Read(./**/.env.local)",
+      "Read(./.env.development)",
+      "Read(./**/.env.development)",
+      "Read(./.env.production)",
+      "Read(./**/.env.production)",
+      "Read(./.env.staging)",
+      "Read(./**/.env.staging)",
+      "Read(./.env.test)",
+      "Read(./**/.env.test)",
+      "Read(./.env.*.local)",
+      "Read(./**/.env.*.local)",
+      "Bash(git reset --hard*)",
+      "PowerShell(git reset --hard*)",
+      "Bash(git clean *)",
+      "PowerShell(git clean *)",
+      "Bash(git checkout -- *)",
+      "PowerShell(git checkout -- *)",
+      "Bash(git stash drop*)",
+      "PowerShell(git stash drop*)",
+      "Bash(git stash clear*)",
+      "PowerShell(git stash clear*)",
+      "Bash(git * --no-verify*)",
+      "PowerShell(git * --no-verify*)",
+      "Bash(git push --force*)",
+      "PowerShell(git push --force*)",
+      "Bash(git push -f *)",
+      "PowerShell(git push -f *)",
+      "Bash(gh pr merge *)",
+      "PowerShell(gh pr merge *)",
+      "Bash(gh api *merge*)",
+      "PowerShell(gh api *merge*)"
+    ]
+  }
+}
